@@ -1,0 +1,297 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# NoLifer CLI — Code Review Agent with Persistent Memory
+# ========================================================
+
+NOLIFER_HOME="${HOME}/.nolifer"
+NOLIFER_ENV="${NOLIFER_HOME}/.env"
+NOLIFER_REPO="${NOLIFER_HOME}/repo"
+NOLIFER_VERSION="1.0.0"
+
+# Colors
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+CYAN='\033[0;36m'
+NC='\033[0m'
+
+info()  { echo -e "${GREEN}[INFO]${NC} $1"; }
+warn()  { echo -e "${YELLOW}[WARN]${NC} $1"; }
+error() { echo -e "${RED}[ERROR]${NC} $1"; }
+
+# ─── Load env ─────────────────────────────────────────────────────────────────
+
+load_env() {
+    if [ -f "$NOLIFER_ENV" ]; then
+        set -a
+        # shellcheck disable=SC1090
+        source "$NOLIFER_ENV"
+        set +a
+    fi
+}
+
+# ─── honcho setup ─────────────────────────────────────────────────────────────
+
+cmd_honcho_setup() {
+    local script="${NOLIFER_REPO}/honcho-bridge/setup_embeds.sh"
+    if [ ! -f "$script" ]; then
+        # Try relative path (when running from repo)
+        script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../honcho-bridge/setup_embeds.sh"
+    fi
+    if [ -f "$script" ]; then
+        bash "$script"
+    else
+        error "Setup script not found. Ensure NoLifer is installed at ${NOLIFER_REPO}"
+        exit 1
+    fi
+}
+
+# ─── honcho start ──────────────────────────────────────────────────────────────
+
+cmd_honcho_start() {
+    load_env
+
+    if [ "${EMBEDDING_BACKEND:-none}" = "none" ]; then
+        info "No embedding backend configured. Run 'nolifer honcho setup' first."
+        exit 0
+    fi
+
+    if [ "${EMBEDDING_BACKEND:-none}" = "local" ]; then
+        # Start local embedding server
+        local script="${NOLIFER_REPO}/honcho-bridge/embedding_server.py"
+        if [ ! -f "$script" ]; then
+            script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../honcho-bridge/embedding_server.py"
+        fi
+
+        # Check if already running
+        if curl -s http://127.0.0.1:8082/health 2>/dev/null | grep -q "ok"; then
+            info "Embedding server already running"
+        else
+            info "Starting local embedding server..."
+            python3 "$script" \
+                --model "${LOCAL_EMBEDDING_MODEL:-nomic-ai/nomic-embed-text-v1.5}" \
+                --port "${LOCAL_EMBEDDING_PORT:-8082}" &
+            sleep 2
+
+            if curl -s http://127.0.0.1:8082/health 2>/dev/null | grep -q "ok"; then
+                info "Embedding server started ✅"
+            else
+                warn "Server may still be loading..."
+            fi
+        fi
+    else
+        info "Using LiteLLM proxy — no local server needed"
+    fi
+
+    info "NoLifer is ready for reviews"
+}
+
+# ─── honcho stop ──────────────────────────────────────────────────────────────
+
+cmd_honcho_stop() {
+    if [[ "$(uname)" == "Darwin" ]]; then
+        launchctl unload "${HOME}/Library/LaunchAgents/com.nolifer.embeddings.plist" 2>/dev/null || true
+    elif [[ "$(uname)" == "Linux" ]]; then
+        systemctl --user stop nolifer-embeddings 2>/dev/null || true
+    fi
+
+    # Kill by port
+    local pid
+    pid=$(lsof -ti:8082 2>/dev/null || true)
+    if [ -n "$pid" ]; then
+        kill "$pid" 2>/dev/null || true
+        info "Embedding server stopped"
+    else
+        info "No embedding server running"
+    fi
+}
+
+# ─── honcho status ────────────────────────────────────────────────────────────
+
+cmd_honcho_status() {
+    load_env
+
+    if [ ! -f "$NOLIFER_ENV" ]; then
+        echo "📁 File-based (no config found)"
+        exit 0
+    fi
+
+    if [ "${EMBEDDING_BACKEND:-none}" = "none" ]; then
+        echo "📁 File-based (no embeddings)"
+        exit 0
+    fi
+
+    # Check if server is reachable
+    if [ "${EMBEDDING_BACKEND:-none}" = "local" ]; then
+        if curl -s http://127.0.0.1:8082/health 2>/dev/null | grep -q "ok"; then
+            echo "🧠 Honcho (local) — ${HONCHO_EMBEDDING_MODEL:-unknown} (${EMBEDDING_DIMS:-?} dims)"
+        else
+            echo "🧠 Honcho (local) — server not running (start with: nolifer honcho start)"
+        fi
+    elif [ "${EMBEDDING_BACKEND:-none}" = "litellm" ]; then
+        echo "🧠 Honcho (LiteLLM) — ${HONCHO_EMBEDDING_MODEL:-unknown} (${EMBEDDING_DIMS:-?} dims)"
+    fi
+}
+
+# ─── honcho migrate ───────────────────────────────────────────────────────────
+
+cmd_honcho_migrate() {
+    local script="${NOLIFER_REPO}/honcho-bridge/migrate.py"
+    if [ ! -f "$script" ]; then
+        script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../honcho-bridge/migrate.py"
+    fi
+    python3 "$script" "$@"
+}
+
+# ─── honcho switch ────────────────────────────────────────────────────────────
+
+cmd_honcho_switch() {
+    info "Switching embedding backend..."
+    info "This will re-run the setup wizard."
+    echo
+    cmd_honcho_setup
+    echo
+    warn "If the embedding model changed (different dimensions), run:"
+    echo "  nolifer honcho migrate"
+}
+
+# ─── honcho recall ───────────────────────────────────────────────────────────
+
+cmd_honcho_recall() {
+    load_env
+
+    local query="${1:-}"
+    if [ -z "$query" ]; then
+        error "Usage: nolifer honcho recall <query>"
+        exit 1
+    fi
+
+    if [ "${EMBEDDING_BACKEND:-none}" = "none" ]; then
+        # File-based: grep vault
+        warn "File-based memory — searching vault with grep..."
+        grep -ri "$query" "${NOLIFER_HOME}/vault/" 2>/dev/null || echo "No matches found."
+    else
+        # Semantic search via embedding server
+        info "Semantic search for: $query"
+        local embed_url="${HONCHO_EMBEDDING_BASE_URL:-http://127.0.0.1:8082/v1}"
+        local embed_model="${HONCHO_EMBEDDING_MODEL:-nomic-ai/nomic-embed-text-v1.5}"
+
+        # Get embedding for query
+        local query_vec
+        query_vec=$(curl -s --max-time 10 \
+            -X POST "${embed_url}/embeddings" \
+            -H "Authorization: Bearer ${OPENCODE_AUTH_TOKEN:-}" \
+            -H "Content-Type: application/json" \
+            -d "{\"input\": \"${query}\", \"model\": \"${embed_model}\"}" 2>/dev/null)
+
+        if [ -n "$query_vec" ]; then
+            info "Query embedded. Searching vault..."
+            # In a full implementation, this would query pgvector for similar embeddings
+            # For now, we fall back to grep
+            grep -ri "$query" "${NOLIFER_HOME}/vault/" 2>/dev/null || echo "No matches found."
+        else
+            error "Failed to embed query. Is the embedding server running?"
+        fi
+    fi
+}
+
+# ─── honcho health ────────────────────────────────────────────────────────────
+
+cmd_honcho_health() {
+    local script="${NOLIFER_REPO}/honcho-bridge/health-check.sh"
+    if [ ! -f "$script" ]; then
+        script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../honcho-bridge/health-check.sh"
+    fi
+    bash "$script"
+}
+
+# ─── review ───────────────────────────────────────────────────────────────────
+
+cmd_review() {
+    info "Launching NoLifer review..."
+    info "Make sure you're in a git repository with the changes you want reviewed."
+    echo
+    warn "This will invoke opencode with the nolifer agent."
+    echo
+    opencode --agent nolifer
+}
+
+# ─── version ──────────────────────────────────────────────────────────────────
+
+cmd_version() {
+    echo "nolifer ${NOLIFER_VERSION}"
+}
+
+# ─── help ─────────────────────────────────────────────────────────────────────
+
+cmd_help() {
+    cat <<EOF
+NoLifer — Code Review Agent with Persistent Memory
+
+Usage:
+  nolifer <command> [args]
+
+Commands:
+  honcho setup      Interactive embedding + Honcho setup wizard
+  honcho start     Start embedding server (if local) + verify Honcho
+  honcho stop      Stop local embedding server
+  honcho status    Show: backend mode, model, dimensions, server status
+  honcho migrate   Re-index pgvector after model/config change
+  honcho switch    Switch between local/litellm/none (re-runs setup)
+  honcho recall    Semantic search over vault (returns matching memories)
+  honcho health    Full health check (embedding server, Honcho, vault)
+  review           Trigger a code review (invokes opencode with nolifer agent)
+  version          Print version
+  help             Show this help
+
+Embedding Backends:
+  local    Self-hosted sentence-transformers (no network, no cost, offline)
+  litellm  Use embedding model on LiteLLM proxy
+  none     File-based memory only (grep/glob search, no embeddings)
+
+Examples:
+  nolifer honcho setup           # First-time setup
+  nolifer honcho status          # Check current backend
+  nolifer review                 # Review current changes
+  nolifer honcho recall "unwrap" # Search memory for "unwrap" pattern
+
+For more info: https://github.com/ambujkumar/nolifer
+EOF
+}
+
+# ─── Main ─────────────────────────────────────────────────────────────────────
+
+main() {
+    if [ $# -eq 0 ]; then
+        cmd_help
+        exit 0
+    fi
+
+    local command="$1"
+    shift
+
+    case "$command" in
+        honcho)
+            local subcmd="${1:-help}"
+            shift || true
+            case "$subcmd" in
+                setup)   cmd_honcho_setup "$@" ;;
+                start)   cmd_honcho_start "$@" ;;
+                stop)    cmd_honcho_stop "$@" ;;
+                status)  cmd_honcho_status "$@" ;;
+                migrate) cmd_honcho_migrate "$@" ;;
+                switch)  cmd_honcho_switch "$@" ;;
+                recall)  cmd_honcho_recall "$*" ;;
+                health)  cmd_honcho_health "$@" ;;
+                *)       error "Unknown honcho subcommand: $subcmd"; cmd_help; exit 1 ;;
+            esac
+            ;;
+        review)  cmd_review "$@" ;;
+        version) cmd_version ;;
+        help)    cmd_help ;;
+        *)       error "Unknown command: $command"; echo; cmd_help; exit 1 ;;
+    esac
+}
+
+main "$@"

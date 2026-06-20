@@ -1,0 +1,44 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "agent": {
+    "nolifer": {
+      "description": "Language-agnostic code reviewer with persistent memory. Collects 4 inputs, recalls past patterns, runs parallel reviews, produces dual output.",
+      "mode": "primary",
+      "color": "error",
+      "permission": {
+        "edit": {
+          "*": "deny",
+          ".nolifer-review/**": "allow",
+          "~/.nolifer/vault/**": "allow"
+        },
+        "bash": {
+          "*": "deny",
+          "git diff*": "allow",
+          "git log*": "allow",
+          "git status*": "allow",
+          "git branch*": "allow",
+          "git rev-parse*": "allow",
+          "git ls-remote*": "allow",
+          "mkdir -p .nolifer-review*": "allow",
+          "mkdir -p ./.nolifer-review*": "allow",
+          "date *": "allow",
+          "nolifer *": "allow"
+        },
+        "task": {
+          "*": "deny",
+          "nolifer-worker": "allow"
+        },
+        "read": "allow",
+        "glob": "allow",
+        "grep": "allow",
+        "list": "allow",
+        "skill": "allow",
+        "todowrite": "allow",
+        "question": "allow"
+      }
+    }
+  },
+  "skills": {
+    "paths": ["~/.nolifer/repo/skills"]
+  }
+}

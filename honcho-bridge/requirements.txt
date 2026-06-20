@@ -1,0 +1,12 @@
+# NoLifer Embedding Bridge — Python Dependencies
+# Install with: pip install -r requirements.txt
+#
+# These are only needed for LOCAL embedding mode.
+# If using LITELLM mode, you don't need these.
+
+sentence-transformers>=2.2.0
+fastapi>=0.100.0
+uvicorn>=0.23.0
+pydantic>=2.0.0
+torch>=2.0.0  # CPU version is sufficient
+requests>=2.28.0  # For detect_litellm_embeds.py

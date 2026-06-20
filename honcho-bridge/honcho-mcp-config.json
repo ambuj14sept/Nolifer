@@ -1,0 +1,31 @@
+{
+  "mcpServers": {
+    "honcho_context": {
+      "type": "local",
+      "command": ["uv", "run", "honcho"],
+      "args": ["--host", "127.0.0.1", "--port", "8081"],
+      "env": {
+        "HONCHO_DB_URL": "postgresql://localhost:5432/honcho",
+        "HONCHO_EMBEDDING_BASE_URL": "{resolved from .env by nolifer CLI}",
+        "HONCHO_EMBEDDING_MODEL": "{resolved from .env by nolifer CLI}",
+        "HONCHO_EMBEDDING_API_KEY": "{resolved from .env by nolifer CLI}",
+        "HONCHO_DERIVER_MODEL_CONFIG__TRANSPORT": "openai",
+        "HONCHO_DERIVER_MODEL_CONFIG__MODEL": "glm-latest",
+        "HONCHO_DERIVER_MODEL_CONFIG__OVERRIDES__BASE_URL": "https://grid.ai.juspay.net/v1",
+        "HONCHO_SUMMARY_MODEL_CONFIG__TRANSPORT": "openai",
+        "HONCHO_SUMMARY_MODEL_CONFIG__MODEL": "glm-latest",
+        "HONCHO_SUMMARY_MODEL_CONFIG__OVERRIDES__BASE_URL": "https://grid.ai.juspay.net/v1",
+        "HONCHO_DIALECTIC_LEVELS_MODEL_CONFIG__TRANSPORT": "openai",
+        "HONCHO_DIALECTIC_LEVELS_MODEL_CONFIG__MODEL": "glm-latest",
+        "HONCHO_DIALECTIC_LEVELS_MODEL_CONFIG__OVERRIDES__BASE_URL": "https://grid.ai.juspay.net/v1",
+        "HONCHO_DREAM_DEDUCTION_MODEL_CONFIG__TRANSPORT": "openai",
+        "HONCHO_DREAM_DEDUCTION_MODEL_CONFIG__MODEL": "glm-latest",
+        "HONCHO_DREAM_DEDUCTION_MODEL_CONFIG__OVERRIDES__BASE_URL": "https://grid.ai.juspay.net/v1",
+        "HONCHO_DREAM_INDUCTION_MODEL_CONFIG__TRANSPORT": "openai",
+        "HONCHO_DREAM_INDUCTION_MODEL_CONFIG__MODEL": "glm-latest",
+        "HONCHO_DREAM_INDUCTION_MODEL_CONFIG__OVERRIDES__BASE_URL": "https://grid.ai.juspay.net/v1"
+      },
+      "enabled": true
+    }
+  }
+}
